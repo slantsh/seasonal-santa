@@ -1,4 +1,4 @@
-# Pixel seasons
+# Seasonal Santa
 
 A falling-sand pixel simulation of one year. Autumn leaves fall, coloured snow builds a giant pixel-art Santa head, spring melts him into water, and summer evaporates the water into clouds that rain and snow.
 
