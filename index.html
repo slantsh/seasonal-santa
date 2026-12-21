@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel seasons</title>
+<meta name="claude:search" content="A falling-sand pixel physics simulation of a year passing: autumn leaves fall from trees, coloured snow drifts down and builds a giant pixel-art Santa head out of loose snow, then spring slumps and melts him into water that evaporates into clouds that rain and snow. Drag to fling particles and blow wind, shake the whole scene like a snow globe, scrub a colour-coded seasons bar or let the year loop, or skip straight to winter. Similar to Noita-style pixel sims, sandbox games and snow globes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e6ebf4,#0d1220);--panel:light-dark(#fff,#161d31);--line:light-dark(#c3cbdd,#28324f);--ink:light-dark(#151b2c,#eef2fb);--dim:light-dark(#4b556e,#c9d2ea);--acc:#d42a2a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Pixelify Sans",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+main{flex:1;display:grid;place-items:center;padding:12px;min-height:0}
+#wrap{position:relative;width:min(100%,calc((100dvh - 150px) * 4 / 3));aspect-ratio:4/3;border:4px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:0 10px 40px #0004;touch-action:none}
+canvas{display:block;width:100%;height:100%;image-rendering:pixelated;cursor:grab}
+canvas:active{cursor:grabbing}
+#season{position:absolute;left:12px;top:8px;font-size:clamp(20px,4vw,34px);font-weight:700;color:#fff;text-shadow:2px 2px 0 #0007;pointer-events:none}
+nav{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:center;padding:10px 12px 14px;background:var(--panel);border-top:2px solid var(--line)}
+.seg{display:flex;border:2px solid var(--line);border-radius:6px;overflow:hidden}
+button{font:inherit;color:var(--ink);background:transparent;border:0;padding:0 14px;min-height:44px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.act{border:2px solid var(--line);border-radius:6px}
+.act:hover,.seg button:hover{background:#ffffff14}
+#shake{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffd54a;outline-offset:2px}
+#track{position:relative;width:min(420px,86vw);padding-bottom:18px}
+#scrub{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;margin:0;background:transparent;cursor:pointer}
+#scrub::-webkit-slider-runnable-track{height:12px;border-radius:6px;background:linear-gradient(90deg,#e08a2c 0 22%,#7fc4f0 22% 55%,#6cc04a 55% 78%,#f2c53d 78%)}
+#scrub::-moz-range-track{height:12px;border-radius:6px;background:linear-gradient(90deg,#e08a2c 0 22%,#7fc4f0 22% 55%,#6cc04a 55% 78%,#f2c53d 78%)}
+#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-5px;border-radius:50%;background:#fff;border:3px solid var(--bg);box-shadow:0 0 0 2px var(--ink)}
+#scrub::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid var(--bg);box-shadow:0 0 0 2px var(--ink)}
+#marks{position:absolute;left:0;right:0;bottom:0;height:16px;pointer-events:none}
+#marks span{position:absolute;top:0;text-align:center;font-size:13px;color:var(--dim);border-left:2px solid var(--line);line-height:16px}
+#marks span:first-child{border-left:0}
+#skip{background:#2f7fd6;border-color:#2f7fd6;color:#fff}
+select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:2px solid var(--line);border-radius:6px;min-height:44px;padding:0 8px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){#wrap{transform:none!important}}
+</style>
+</head>
+<body>
+<main><div id="wrap"><canvas id="c" width="240" height="180"></canvas><div id="season">Autumn</div></div></main>
+<nav>
+  <div class="seg" id="mode"><button data-v="auto" aria-pressed="true">Auto</button><button data-v="manual" aria-pressed="false">Manual</button></div>
+  <div id="track">
+    <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time of year">
+    <div id="marks"><span style="left:0;width:22%">Autumn</span><span style="left:22%;width:33%">Winter</span><span style="left:55%;width:23%">Spring</span><span style="left:78%;width:22%">Summer</span></div>
+  </div>
+  <select id="speed" aria-label="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <button class="act" id="skip">Skip to winter!</button>
+  <button class="act" id="shake">Shake</button>
+  <button class="act" id="reset">Reset</button>
+</nav>
+<script>
+{
+const W = 240, H = 180, N = W * H;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const img = ctx.createImageData(W, H), px = new Uint32Array(img.data.buffer);
+const wrap = document.getElementById('wrap'), seasonEl = document.getElementById('season');
+
+// ---------- cells ----------
+const E = 0, GROUND = 1, SNOW = 2, PACKED = 3, WATER = 4, VAPOR = 5, LEAF = 6, TRUNK = 7, CANOPY = 8, CLOUD = 9;
+const type = new Uint8Array(N), pal = new Uint8Array(N), stamp = new Uint32Array(N);
+const col = new Uint32Array(N), tgt = new Int32Array(N).fill(-1), noise = new Int8Array(N);
+for (let i = 0; i < N; i++) noise[i] = (Math.random() * 16 - 8) | 0;
+
+const rgb = (r, g, b) => (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, k) => a + (b - a) * k;
+const mix = (a, b) => ((((a >>> 1) & 0x7f7f7f7f) + ((b >>> 1) & 0x7f7f7f7f)) | 0xff000000) >>> 0;
+const R = Math.random;
+
+// ---------- Santa palette ----------
+// 1 red, 2 dark red, 3 white, 4 skin, 5 outline, 6 dark brown, 7 brown, 8 light skin, 9 grey, 10 tan, 11 rose
+const PAL = [null, '#d8222a', '#a01c20', '#f6f7fb', '#f2b294', '#1b1820', '#4c2a0c', '#9c4e1c', '#f6dcc4', '#b4b6bc', '#f0a878', '#e98c7e'].map(c => c && hex(c));
+
+// ---------- Santa head, drawn on a 60×62 grid and shown at 2× ----------
+const K = 2;
+let SW, SH, S;
+{
+  function drawSanta() {
+    // unit grid; palette: 1 red, 2 dark red, 3 white, 4 skin, 5 outline, 6 dark brown, 7 brown, 8 light skin, 9 grey, 10 tan, 11 rose
+    const UW = 60, UH = 62, G = new Uint8Array(UW * UH);
+    const inE = (u, w, cx, cy, rx, ry) => { const dx = (u - cx) / rx, dy = (w - cy) / ry; return dx * dx + dy * dy <= 1 ? [dx, dy] : null; };
+    const hat = (u, w) => { // cone whose tip flops over to the right and down
+      let best = 1e9, bk = 0, side = 0;
+      for (let q = 0; q <= 48; q++) {
+        const k = q / 48, m = 1 - k, cx = m * m * 27 + 2 * m * k * 44 + k * k * 51, cy = m * m * 18 + 2 * m * k * -4 + k * k * 30;
+        const d = (u - cx) ** 2 + (w - cy) ** 2;
+        if (d < best) { best = d; bk = k; const tx = 2 * m * 17 + 2 * k * 7, ty = 2 * m * -22 + 2 * k * 34; side = tx * (w - cy) - ty * (u - cx); }
+      }
+      const r = lerp(17, 2.2, bk ** .8), d = Math.sqrt(best);
+      return d > r ? 0 : side > 0 && d > r * .45 ? 2 : (side < 0 && d > r * .7 && bk < .5 ? 11 : 1);
+    };
+    const scallops = [[9, 41, 6.5], [11, 50, 6.5], [17, 56, 6.5], [24, 59, 6], [32, 59, 6], [39, 56, 6.5], [45, 50, 6.5], [47, 41, 6.5]];
+    const L = [
+      hat,
+      (u, w) => { const e = inE(u, w, 28, 33, 21, 17); return e ? (Math.abs(e[0]) > .8 ? 9 : 3) : 0; },          // hair
+      (u, w) => { // beard: one body and a row of puffs, shaded underneath
+        const body = inE(u, w, 28, 44, 19, 13);
+        let v = 0;
+        for (const [cx, cy, r] of scallops) { const e = inE(u, w, cx, cy, r, r); if (e) { const d = Math.hypot(e[0], e[1]); v = e[1] > .45 && d > .62 ? 9 : 3; if (body && e[1] < -.1 && d > .82) return 9; } }
+        return v || (body ? 3 : 0);
+      },
+      (u, w) => { const e = w < 35.5 && inE(u, w, 28, 29, 13.5, 10); return e ? (Math.abs(e[0]) > .8 ? 10 : 4) : 0; },      // face
+      (u, w) => inE(u, w, 14.5, 30, 2.6, 3.2) || inE(u, w, 41.5, 30, 2.6, 3.2) ? 10 : 0,                        // ears
+      (u, w) => { // fur brim arching over the face
+        const e = inE(u, w, 28, 26, 23, 11.5);
+        if (!e || w > 22 || inE(u, w, 28, 29.5, 14, 8.6)) return 0;
+        return e[1] < -.75 || (w > 19 && Math.abs(e[0]) > .7) ? 9 : 3;
+      },
+      (u, w) => { const e = inE(u, w, 52, 31, 4.8, 4.8); return e ? (e[0] + e[1] > .6 ? 9 : 3) : 0; },          // pompom
+      (u, w) => inE(u, w, 21.5, 23.4, 3.6, 1.2) || inE(u, w, 34.5, 23.4, 3.6, 1.2) ? 3 : 0,                     // brows
+      (u, w) => inE(u, w, 19, 30.8, 2.6, 1.6) || inE(u, w, 37, 30.8, 2.6, 1.6) ? 11 : 0,                     // cheeks
+      (u, w) => { const e = inE(u, w, 28, 30, 2.4, 2.1); return e ? (e[0] < -.2 && e[1] < -.2 ? 8 : 11) : 0; }, // nose
+      (u, w) => { // moustache, two curls
+        for (const s of [-1, 1]) { const cx = 28 + s * 5.4, e = inE(u, w, cx, 34.6 - Math.abs(u - cx) * .16 + (s * (u - cx) > 0 ? -Math.abs(u - cx) * .12 : 0), 6, 2.4); if (e) return e[1] > .4 ? 9 : 3; }
+        return 0;
+      },
+      (u, w) => { if (w < 36.2) return 0; const e = inE(u, w, 28, 36.2, 4.6, 3.8); return e ? (inE(u, w, 28, 39.6, 2.4, 1.2) ? 11 : 2) : 0; }, // open smile              // mouth
+    ];
+    for (let y = 0; y < UH; y++) for (let x = 0; x < UW; x++) {
+      const u = x + .5, w = y + .5; let v = 0;
+      for (const f of L) { const r = f(u, w); if (r) v = r; }
+      G[y * UW + x] = v;
+    }
+    for (const ex of [21, 34]) for (const [dx, dy] of [[-2, 1], [-1, 0], [0, 0], [1, 0], [2, 1]]) G[(26 + dy) * UW + ex + dx] = 5; // happy closed eyes
+    // outline: the silhouette, and where the hat meets the fur
+    const at = (x, y) => x < 0 || y < 0 || x >= UW || y >= UH ? 0 : G[y * UW + x];
+    const red = v => v === 1 || v === 2 || v === 11, fur = v => v === 3 || v === 9;
+    const O = G.slice();
+    for (let y = 0; y < UH; y++) for (let x = 0; x < UW; x++) {
+      const v = at(x, y); if (!v) continue;
+      const n = [at(x + 1, y), at(x - 1, y), at(x, y + 1), at(x, y - 1)];
+      if (n.includes(0) || (red(v) && (y < 22 || x > 43) && n.some(fur)) || ((v === 2 || v === 11) && y > 35 && n.some(fur))) O[y * UW + x] = 5;
+    }
+    return { UW, UH, G: O };
+  }
+  const { UW, UH, G } = drawSanta();
+  SW = UW * K; SH = UH * K; S = new Uint8Array(SW * SH);
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) S[y * SW + x] = G[(y / K | 0) * UW + (x / K | 0)];
+}
+
+// ---------- world ----------
+const GT = H - 14;
+const groundH = x => Math.abs(x - W / 2) < 52 ? 0 : Math.round(Math.sin(x * 0.06) * 2.5 + Math.sin(x * 0.17) * 1.3);
+const SX = (W - SW) >> 1, SY = GT - SH;
+const targets = [];
+for (let y = SH - 1; y >= 0; y--) {
+  const row = [];
+  for (let x = 0; x < SW; x++) { const p = S[y * SW + x]; if (p) row.push({ i: (SY + y) * W + SX + x, p }); }
+  for (let k = row.length - 1; k > 0; k--) { const j = (R() * (k + 1)) | 0; [row[k], row[j]] = [row[j], row[k]]; }
+  targets.push(...row);
+}
+const NT = targets.length, claimed = new Uint8Array(NT);
+
+const TREES = [{ x: 18, s: 1.25 }, { x: W - 20, s: 1.3 }, { x: 44, s: .75 }, { x: W - 46, s: .78 }];
+let canopyCells = [];
+const air = [], spk = [];
+const MAXAIR = 14000;
+
+function cloudBlob(cx, cy, r) {
+  for (let y = Math.floor(cy - r); y <= cy + r * .6; y++) for (let x = Math.floor(cx - r * 2.4); x <= cx + r * 2.4; x++) {
+    if (x < 0 || x >= W || y < 0) continue;
+    const dx = (x - cx) / (r * 2.2), dy = (y - cy) / r, n = Math.sin(x * .7) * .12 + Math.sin(x * .31 + cy) * .15;
+    if (dx * dx + dy * dy < 1 + n && type[y * W + x] === E) type[y * W + x] = CLOUD;
+  }
+}
+
+function build() {
+  type.fill(E); tgt.fill(-1); claimed.fill(0); air.length = 0; spk.length = 0; canopyCells = [];
+  for (let x = 0; x < W; x++) for (let y = GT + groundH(x); y < H; y++) type[y * W + x] = GROUND;
+  for (const t of TREES) {
+    const base = GT + groundH(t.x), th = Math.round(22 * t.s), tw = t.s > 1 ? 2 : 1;
+    for (let y = base - th; y < base; y++) for (let x = t.x - tw; x <= t.x + tw; x++) type[y * W + x] = TRUNK;
+    for (let k = 0; k < 6 * t.s; k++) {
+      const y = base - th + 2 + k * 2, d = k % 2 ? 1 : -1;
+      for (let j = 1; j < 5 * t.s; j++) { const i = (y - (j >> 1)) * W + t.x + d * (tw + j); if (type[i] === E) type[i] = TRUNK; }
+    }
+    const cy = base - th - 2, r = 12 * t.s;
+    const blobs = [[0, 0, r], [-r * .6, r * .35, r * .7], [r * .6, r * .35, r * .7], [0, -r * .5, r * .65]];
+    for (let y = Math.floor(cy - r * 1.3); y < cy + r; y++) for (let x = Math.floor(t.x - r * 1.5); x < t.x + r * 1.5; x++) {
+      if (x < 0 || x >= W || y < 0) continue;
+      let inside = false;
+      for (const [bx, by, br] of blobs) { const dx = x - t.x - bx, dy = y - cy - by; if (dx * dx + dy * dy < br * br) inside = true; }
+      const i = y * W + x;
+      if (inside && R() < 0.9 && (type[i] === E || (type[i] === TRUNK && R() < .5))) canopyCells.push(i);
+    }
+  }
+  canopyCells = [...new Set(canopyCells)];
+  for (const i of canopyCells) type[i] = CANOPY;
+  cloudBlob(50, 22, 5); cloudBlob(150, 30, 6); cloudBlob(205, 16, 4);
+}
+
+// ---------- seasons ----------
+const YEAR = 90;
+const KEYS = [
+  [0.10, '#3c4a6e', '#e3a46d', '#9a8034'],
+  [0.38, '#141c36', '#57688e', '#55503e'],
+  [0.66, '#4f8fd0', '#cfe9f6', '#5fae44'],
+  [0.88, '#2378d2', '#9fdaf5', '#4c9a35'],
+].map(k => [k[0], hex(k[1]), hex(k[2]), hex(k[3])]);
+function seasonCols(t) {
+  let a = KEYS[KEYS.length - 1], b = KEYS[0], ta = a[0] - 1, tb = b[0];
+  for (let k = 0; k < KEYS.length; k++) {
+    const n = KEYS[(k + 1) % KEYS.length]; const t0 = KEYS[k][0]; let t1 = n[0]; if (t1 < t0) t1 += 1;
+    let tt = t; if (tt < t0) tt += 1;
+    if (tt >= t0 && tt < t1) { a = KEYS[k]; b = n; ta = t0; tb = t1; t = tt; break; }
+  }
+  const k = (t - ta) / (tb - ta), s = k * k * (3 - 2 * k);
+  return [1, 2, 3].map(j => a[j].map((v, q) => lerp(v, b[j][q], s)));
+}
+const tempAt = t => 10 - 18 * Math.cos(2 * Math.PI * (t - 0.38));
+const seasonName = t => t < .22 ? 'Autumn' : t < .55 ? 'Winter' : t < .78 ? 'Spring' : 'Summer';
+function canopyColor(t, n) {
+  let c;
+  if (t < 0.22) { const k = t / 0.22; c = k < .4 ? [lerp(70, 200, k / .4), lerp(130, 170, k / .4), 40] : [lerp(200, 190, (k - .4) / .6), lerp(170, 55, (k - .4) / .6), lerp(40, 30, (k - .4) / .6)]; }
+  else if (t < 0.7) c = [110, 185, 70];
+  else { const k = clamp((t - .7) / .1, 0, 1); c = [lerp(110, 60, k), lerp(185, 140, k), lerp(70, 45, k)]; }
+  return rgb(clamp(c[0] + n * 2, 0, 255) | 0, clamp(c[1] + n * 2, 0, 255) | 0, clamp(c[2] + n, 0, 255) | 0);
+}
+
+// ---------- state ----------
+const st = { t: 0, mode: 'auto', speed: 1 };
+let frame = 0, temp = tempAt(0), quake = 0, celebrated = false, clouds = 0;
+
+// wind field
+const BS = 6, BW = W / BS, BH = H / BS, wx = new Float32Array(BW * BH), wy = new Float32Array(BW * BH);
+const windAt = (x, y) => Math.min(BH - 1, (y / BS) | 0) * BW + Math.min(BW - 1, (x / BS) | 0);
+
+// ---------- grid helpers ----------
+function move(i, j) {
+  type[j] = type[i]; pal[j] = pal[i]; col[j] = col[i]; tgt[j] = tgt[i];
+  type[i] = E; tgt[i] = -1; stamp[j] = frame;
+}
+function swap(i, j) {
+  const a = type[i], b = pal[i], c = col[i], d = tgt[i];
+  type[i] = type[j]; pal[i] = pal[j]; col[i] = col[j]; tgt[i] = tgt[j];
+  type[j] = a; pal[j] = b; col[j] = c; tgt[j] = d; stamp[i] = stamp[j] = frame;
+}
+const free = (x, y) => x >= 0 && x < W && y >= 0 && y < H && (type[y * W + x] === E || type[y * W + x] === VAPOR);
+function tryTo(i, x, y) { if (!free(x, y)) return false; const j = y * W + x; type[j] === E ? move(i, j) : swap(i, j); return true; }
+function exposed(x, y) {
+  for (let d = 0; d < 4; d++) {
+    const xx = x + (d === 1 ? 1 : d === 2 ? -1 : 0), yy = y + (d === 0 ? -1 : d === 3 ? 1 : 0);
+    if (xx < 0 || xx >= W || yy < 0) return true;
+    const t = type[yy * W + xx]; if (t === E || t === WATER || t === VAPOR) return true;
+  }
+  return false;
+}
+function toWater(i) { if (tgt[i] >= 0 && type[i] !== PACKED) claimed[tgt[i]] = 0; type[i] = WATER; tgt[i] = -1; }
+function shift(i, x, y, k) { // grid-step drift for clouds and vapour
+  const b = windAt(x, y), ax = wx[b] * k, ay = wy[b] * k, m = Math.abs(ax) + Math.abs(ay);
+  if (m < 0.4 || R() > m * .5) return false;
+  const h = R() < Math.abs(ax) / m, nx = x + (h ? Math.sign(ax) : 0), ny = y + (h ? 0 : Math.sign(ay));
+  if (ny > 38 && type[i] === CLOUD) return false;
+  return tryTo(i, nx, ny);
+}
+
+// fling a cell into the air as a free particle with velocity
+function launch(i, vx, vy) {
+  if (air.length > MAXAIR) return false;
+  const t = type[i];
+  air.push({ x: i % W + .5, y: (i / W | 0) + .5, vx, vy, t: t === PACKED ? SNOW : t === CANOPY ? LEAF : t, p: pal[i], c: t === CANOPY ? canopyColor(st.t, noise[i]) : col[i], k: tgt[i], home: false });
+  if (tgt[i] >= 0) claimed[tgt[i]] = 1;
+  type[i] = E; tgt[i] = -1;
+  return true;
+}
+function homeFlake(i) {
+  air.push({ x: i % W + .5, y: (i / W | 0) + .5, vx: (R() - .5) * .6, vy: -.8 - R() * .6, t: SNOW, p: pal[i], c: 0, k: tgt[i], home: true });
+  type[i] = E; tgt[i] = -1;
+}
+function settle(o) {
+  let x = clamp(o.x | 0, 0, W - 1), y = clamp(o.y | 0, 0, H - 1), i = y * W + x;
+  for (let s = 0; s < 8 && type[i] !== E && type[i] !== VAPOR; s++) { y--; if (y < 0) break; i = y * W + x; }
+  if (y < 0 || (type[i] !== E && type[i] !== VAPOR)) { if (o.k >= 0) claimed[o.k] = 0; return; }
+  type[i] = o.t; pal[i] = o.p; col[i] = o.c; tgt[i] = o.k; stamp[i] = frame;
+  if (o.t === SNOW && o.k >= 0 && targets[o.k].i === i) { type[i] = PACKED; claimed[o.k] = 0; }
+  else if (o.t !== SNOW && o.k >= 0) { claimed[o.k] = 0; tgt[i] = -1; }
+  // splash
+  if (o.t === WATER && o.vy > 2.2) for (let s = 0; s < 2; s++) if (air.length < MAXAIR && free(x + (s ? 1 : -1), y - 1)) {
+    const j = (y - 1) * W + x + (s ? 1 : -1); type[j] = WATER; pal[j] = o.p; tgt[j] = -1; launch(j, (s ? 1 : -1) * (.4 + R() * .6), -o.vy * .35);
+  }
+}
+const sparkle = (x, y, n, sp, cols) => { for (let k = 0; k < n; k++) { const a = R() * 6.283, v = sp * (.3 + R()); spk.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - .4, l: 30 + R() * 40, c: cols[(R() * cols.length) | 0] }); } };
+const GOLD = [rgb(255, 236, 140), rgb(255, 255, 255), rgb(255, 196, 60), rgb(255, 120, 120)];
+
+// ---------- step ----------
+const GRAV = [0, 0, .05, 0, .14, 0, .025], DRAG = [1, 1, .965, 1, .99, 1, .93];
+function step() {
+  frame++;
+  const ltr = frame & 1, warm = Math.max(0, temp), sp = st.mode === 'auto' ? st.speed : 1;
+  const rainP = temp < 0 ? 0 : st.t < .22 ? .0006 : st.t < .78 ? .0009 : .00025;
+  clouds = 0;
+  for (let y = H - 1; y >= 0; y--) {
+    for (let q = 0; q < W; q++) {
+      const x = ltr ? q : W - 1 - q, i = y * W + x, t = type[i];
+      if (t === E || t === GROUND || t === TRUNK || stamp[i] === frame) continue;
+      const dir = R() < .5 ? 1 : -1, b = windAt(x, y), m = Math.abs(wx[b]) + Math.abs(wy[b]);
+
+      if (t === PACKED) {
+        if (warm > 0 && exposed(x, y) && R() < warm * 0.0017 * sp) { toWater(i); continue; }
+        if (warm > 1 && free(x, y + 1) && R() < 0.08) { type[i] = SNOW; claimed[tgt[i]] = 1; continue; }
+        if (free(x, y + 1) && R() < 0.004 && type[i - 1] !== PACKED && type[i + 1] !== PACKED && type[i - W] !== PACKED) { type[i] = SNOW; claimed[tgt[i]] = 1; continue; }
+        if (m > 1.3 && exposed(x, y) && R() < (m - 1.3) * .18) launch(i, wx[b] * .4 + (R() - .5) * .5, wy[b] * .4 - R() * .4);
+        continue;
+      }
+      if (t === CANOPY) {
+        if (st.t < 0.24 && R() < Math.pow(st.t / 0.22, 3) * 0.012 * sp) launch(i, (R() - .5) * .5, 0);
+        else if (temp < -2 && R() < 0.01) launch(i, 0, 0);
+        else if (m > 1.8 && R() < .05) launch(i, wx[b] * .4, wy[b] * .4);
+        continue;
+      }
+      if (t === SNOW) {
+        if (warm > 0 && exposed(x, y) && R() < warm * 0.0018 * sp) { toWater(i); continue; }
+        const k = tgt[i];
+        if (k >= 0) {
+          if (targets[k].i === i) { type[i] = PACKED; claimed[k] = 0; continue; }
+          if (temp < -1 && !free(x, y + 1) && R() < .012) { homeFlake(i); continue; }
+        }
+        if (m > .8 && R() < Math.min(.6, (m - .8) * .25) && exposed(x, y)) { launch(i, wx[b] * .35 + (R() - .5) * .4, wy[b] * .35 - R() * .3); continue; }
+        if (R() < 0.6) {
+          if (tryTo(i, x + (R() < .15 ? dir : 0), y + 1) || tryTo(i, x, y + 1)) continue;
+          if (R() < 0.35 && (tryTo(i, x + dir, y + 1) || tryTo(i, x - dir, y + 1))) continue;
+        }
+        continue;
+      }
+      if (t === WATER) {
+        if (temp < -3 && R() < 0.002 * sp) { type[i] = SNOW; continue; }
+        if (temp > 8 && R() < (temp - 8) * 0.0005 * sp * (free(x, y - 1) ? 2 : 0.3)) { type[i] = VAPOR; continue; }
+        if (temp > 0 && y + 1 < H && type[i + W] === GROUND && R() < 0.006 * sp) { type[i] = E; continue; }
+        if (m > 1.2 && R() < Math.min(.5, (m - 1.2) * .2) && exposed(x, y)) { launch(i, wx[b] * .4, wy[b] * .4 - .3); continue; }
+        if (tryTo(i, x, y + 1) || tryTo(i, x + dir, y + 1) || tryTo(i, x - dir, y + 1)) continue;
+        if (tryTo(i, x + dir, y)) { const j = y * W + x + dir; if (R() < .6 && free(x + 2 * dir, y)) tryTo(j, x + 2 * dir, y); continue; }
+        tryTo(i, x - dir, y);
+        continue;
+      }
+      if (t === VAPOR) {
+        if (R() < 0.0015 * sp) { type[i] = E; continue; }
+        if (y < 42) {
+          const nearCloud = (y > 0 && type[i - W] === CLOUD) || type[i - 1] === CLOUD || type[i + 1] === CLOUD;
+          if ((nearCloud && R() < .3) || (y < 24 && R() < .04) || y === 0) { type[i] = CLOUD; continue; }
+        }
+        if (shift(i, x, y, 1)) continue;
+        if (R() < 0.7) { const j = (y - 1) * W + x + (R() < .35 ? dir : 0); if (j >= 0 && type[j] === E) move(i, j); }
+        continue;
+      }
+      if (t === CLOUD) {
+        clouds++;
+        if (y + 1 < H && type[i + W] === E) {
+          if (temp < 0 && R() < .0025) { const j = i + W; type[j] = SNOW; pal[j] = 3; tgt[j] = -1; stamp[j] = frame; }
+          else if (R() < rainP * sp) { const j = i + W; type[j] = WATER; pal[j] = 0; tgt[j] = -1; stamp[j] = frame; if (R() < .35) type[i] = E; continue; }
+        }
+        if (R() < (temp > 18 ? .0012 : .00025) * sp && exposed(x, y)) { type[i] = E; continue; }
+        shift(i, x, y, .6);
+        continue;
+      }
+      if (t === LEAF) {
+        if (!free(x, y + 1) && st.t > 0.42 && R() < 0.0025 * sp) { type[i] = E; continue; }
+        if (m > .4 && R() < Math.min(.7, (m - .4) * .35)) { launch(i, wx[b] * .5, wy[b] * .5 - .2); continue; }
+        if (R() < 0.35) {
+          if (R() < 0.45 && tryTo(i, x + dir, y + (R() < .5 ? 1 : 0))) continue;
+          if (tryTo(i, x, y + 1)) continue;
+          if (R() < 0.3) tryTo(i, x + dir, y + 1);
+        }
+      }
+    }
+  }
+
+  // clouds drift with a gentle breeze, as whole shapes
+  if (frame % 24 === 0) {
+    const dx = st.t > .5 && st.t < .8 ? -1 : 1;
+    for (let y = 0; y < 60; y++) for (let q = 0; q < W; q++) {
+      const x = dx > 0 ? W - 1 - q : q, i = y * W + x;
+      if (type[i] !== CLOUD) continue;
+      const nx = (x + dx + W) % W, j = y * W + nx;
+      if (type[j] === E) { type[j] = CLOUD; type[i] = E; }
+    }
+  }
+  // keep some sky weather outside summer
+  if (clouds < 260 && temp < 14 && R() < .01) cloudBlob(R() * W, 12 + R() * 22, 3 + R() * 4);
+
+  // regrow canopy
+  if (st.t > 0.58 && st.t < 0.9) for (let k = 0; k < 5 * sp; k++) { const i = canopyCells[(R() * canopyCells.length) | 0]; if (type[i] === E) type[i] = CANOPY; }
+
+  // light snowfall from the sky
+  if (temp < 0) {
+    const n = (-temp / 8) * 0.9;
+    for (let k = 0; k < n + R(); k++) { const x = (R() * W) | 0; if (type[x] === E) { type[x] = SNOW; pal[x] = 3; tgt[x] = -1; } }
+  }
+
+  // Santa: count missing and send flakes
+  let rem = 0;
+  for (let k = 0; k < NT; k++) { const ti = targets[k].i; if (!(type[ti] === PACKED && tgt[ti] === k)) rem++; }
+  if (temp < -1) {
+    let need;
+    if (st.mode === 'auto') {
+      const framesLeft = Math.max(1, (0.46 - st.t) * YEAR * 60 / st.speed);
+      need = st.t < 0.46 ? Math.min(40, rem / framesLeft + R()) : Math.min(40, rem);
+    } else need = 14;
+    const cand = [];
+    for (let k = 0; k < NT && cand.length < 90; k++) { const ti = targets[k].i; if (!claimed[k] && !(type[ti] === PACKED && tgt[ti] === k)) cand.push(k); }
+    for (let n = 0; n < need && cand.length; n++) {
+      const k = cand.splice((R() * cand.length) | 0, 1)[0], ti = targets[k].i;
+      claimed[k] = 1;
+      air.push({ x: ti % W + (R() - .5) * 80, y: -2 - R() * 10, vx: 0, vy: .3, t: SNOW, p: targets[k].p, c: 0, k, home: true });
+    }
+  }
+  if (rem === 0 && !celebrated) { celebrated = true; sparkle(SX + SW / 2, SY + SH * .35, 220, 2.6, GOLD); }
+  if (rem > NT * .3) celebrated = false;
+
+  // free particles
+  for (let a = air.length - 1; a >= 0; a--) {
+    const o = air[a];
+    const kill = () => { air[a] = air[air.length - 1]; air.pop(); };
+    const xi = clamp(o.x | 0, 0, W - 1), yi = clamp(o.y | 0, 0, H - 1), b = windAt(xi, yi);
+    if (o.home) {
+      if (temp > 0.5) { o.home = false; }
+      else {
+        const T = targets[o.k], tx = T.i % W + .5, ty = (T.i / W | 0) + .5, dx = tx - o.x, dy = ty - o.y, d = Math.hypot(dx, dy) || 1;
+        if (d < 1.2) {
+          const i = T.i, ot = type[i];
+          if (ot === PACKED || ot === GROUND || ot === TRUNK) { if (!(ot === PACKED && tgt[i] === o.k)) { o.home = false; continue; } claimed[o.k] = 0; kill(); continue; }
+          if (ot === SNOW && tgt[i] >= 0 && tgt[i] !== o.k) launch(i, (R() - .5), -1.2);
+          else if (ot === SNOW && tgt[i] === o.k) claimed[o.k] = 0;
+          type[i] = PACKED; pal[i] = T.p; tgt[i] = o.k; stamp[i] = frame; claimed[o.k] = 0;
+          if (R() < .06) sparkle(tx, ty, 2, .5, GOLD);
+          kill(); continue;
+        }
+        const s = Math.min(1.3, 0.15 + d * 0.04), flutter = d > 10 ? Math.sin(frame * 0.05 + o.k) * 0.35 : 0;
+        o.vx = lerp(o.vx, dx / d * s + flutter, 0.08) + wx[b] * 0.07;
+        o.vy = lerp(o.vy, dy / d * s, 0.08) + wy[b] * 0.07;
+        o.x = clamp(o.x + o.vx, -20, W + 20); o.y = clamp(o.y + o.vy, -40, H - 1);
+        continue;
+      }
+    }
+    if (o.t === SNOW && temp > 2 && R() < 0.003 * temp * (st.mode === 'auto' ? st.speed : 1)) { o.t = WATER; if (o.k >= 0) { claimed[o.k] = 0; o.k = -1; } }
+    const wk = o.t === LEAF ? .09 : o.t === SNOW ? .05 : .025;
+    o.vx += wx[b] * wk; o.vy += wy[b] * wk + GRAV[o.t];
+    if (o.t === LEAF) o.vx += Math.sin(frame * .08 + a) * .03;
+    o.vx *= DRAG[o.t]; o.vy *= DRAG[o.t];
+    if (o.vy < -6) o.vy = -6;
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(o.vx), Math.abs(o.vy))));
+    let hit = false;
+    for (let s = 0; s < n; s++) {
+      const nx = o.x + o.vx / n, ny = o.y + o.vy / n;
+      if (nx < 0 || nx >= W) { if (o.k >= 0) claimed[o.k] = 0; hit = 'gone'; break; }
+      if (ny < 0) { o.x = nx; o.y = ny; continue; }
+      const cx = nx | 0, cy = ny | 0;
+      if (cy >= H) { hit = true; break; }
+      const ct = type[cy * W + cx];
+      if (ct !== E && ct !== VAPOR) { hit = true; break; }
+      o.x = nx; o.y = ny;
+    }
+    if (hit === 'gone') { kill(); continue; }
+    if (hit) { settle(o); kill(); }
+  }
+
+  for (let s = spk.length - 1; s >= 0; s--) { const o = spk[s]; o.x += o.vx; o.y += o.vy; o.vy += .04; o.vx *= .98; if (--o.l <= 0) { spk[s] = spk[spk.length - 1]; spk.pop(); } }
+  for (let k = 0; k < wx.length; k++) { wx[k] *= 0.93; wy[k] *= 0.93; }
+}
+
+// ---------- render ----------
+function snowColor(p, i, y, boost) {
+  const c = PAL[p || 3], n = (noise[i] >> 1) + boost;
+  return rgb(clamp(c[0] + n, 0, 255), clamp(c[1] + n, 0, 255), clamp(c[2] + n, 0, 255));
+}
+function waterColor(p, i) {
+  let b = [52, 120, 215];
+  if (p && p !== 3) { const s = PAL[p]; b = [b[0] * .7 + s[0] * .3, b[1] * .7 + s[1] * .3, b[2] * .7 + s[2] * .3]; }
+  const n = noise[i] >> 1;
+  return rgb(clamp(b[0] + n, 0, 255) | 0, clamp(b[1] + n, 0, 255) | 0, clamp(b[2] + n, 0, 255) | 0);
+}
+const sky = new Uint32Array(H);
+function render() {
+  const [top, bot, grass] = seasonCols(st.t);
+  for (let y = 0; y < H; y++) { const k = y / H; sky[y] = rgb(lerp(top[0], bot[0], k) | 0, lerp(top[1], bot[1], k) | 0, lerp(top[2], bot[2], k) | 0); }
+  const sunUp = st.t >= 0.55, sx = W * 0.84, sy = 30 - Math.cos(2 * Math.PI * (st.t - 0.88)) * 8, sr = sunUp ? 11 : 7;
+  const sun = sunUp ? rgb(255, 226, 120) : rgb(232, 236, 248), glow = sunUp ? rgb(255, 240, 180) : rgb(190, 200, 230);
+  const cw = temp < 0 ? [214, 220, 234] : st.t < .78 ? [226, 230, 238] : [250, 251, 255];
+  const cloudTop = rgb(cw[0], cw[1], cw[2]), cloudBot = rgb(cw[0] - 50, cw[1] - 46, cw[2] - 36);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, t = type[i];
+    let c;
+    switch (t) {
+      case E: case VAPOR: {
+        const dx = x - sx, dy = y - sy, d2 = dx * dx + dy * dy;
+        c = d2 < sr * sr ? sun : d2 < (sr + 3) * (sr + 3) ? mix(sky[y], glow) : sky[y];
+        if (!sunUp && c === sky[y] && y < 80 && (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) % 613 === 0) c = (frame + x) % 90 < 6 ? sky[y] : rgb(230, 235, 255);
+        if (t === VAPOR) c = mix(c, rgb(240, 244, 252));
+        break;
+      }
+      case GROUND: { const d = y - (GT + groundH(x)), n = noise[i];
+        c = d < 2 ? rgb(clamp(grass[0] + n * 2, 0, 255) | 0, clamp(grass[1] + n * 2, 0, 255) | 0, clamp(grass[2] + n, 0, 255) | 0) : rgb(98 + n * 2, 68 + n * 2, 44 + n); break; }
+      case TRUNK: c = rgb(84 + noise[i], 56 + noise[i], 36); break;
+      case CANOPY: c = canopyColor(st.t, noise[i]); break;
+      case LEAF: c = col[i]; break;
+      case CLOUD: c = y + 1 < H && type[i + W] !== CLOUD ? cloudBot : y > 0 && type[i - W] !== CLOUD ? cloudTop : mix(cloudTop, cloudBot) ; if (noise[i] > 5) c = mix(c, cloudTop); break;
+      case SNOW: case PACKED: {
+        let p = pal[i];
+        const lit = y > 0 && (type[i - W] === E || type[i - W] === CLOUD) ? 18 : 0;
+        c = snowColor(p, i, y, lit);
+        if (t === PACKED && (Math.imul(i, 2654435761) ^ Math.imul(frame >> 3, 40503)) % 2200 === 0) c = rgb(255, 255, 255);
+        break;
+      }
+      case WATER: c = waterColor(pal[i], i); if (y > 0 && type[i - W] === E) c = mix(c, rgb(200, 230, 255)); break;
+    }
+    px[i] = c;
+  }
+  for (const o of air) {
+    const x = o.x | 0, y = o.y | 0;
+    if (x < 0 || x >= W || y < 0 || y >= H) continue;
+    const i = y * W + x;
+    const c = o.t === SNOW ? snowColor(o.p, i, y, 10) : o.t === WATER ? waterColor(o.p, i) : o.c;
+    px[i] = c;
+    const sp = Math.abs(o.vx) + Math.abs(o.vy);
+    if (sp > .9) { const tx = (o.x - o.vx * 1.6) | 0, ty = (o.y - o.vy * 1.6) | 0; if (tx >= 0 && tx < W && ty >= 0 && ty < H) { const j = ty * W + tx; if (type[j] === E) px[j] = mix(px[j], c); } }
+  }
+  for (const o of spk) {
+    const x = o.x | 0, y = o.y | 0;
+    if (x < 1 || x >= W - 1 || y < 1 || y >= H - 1) continue;
+    const i = y * W + x; px[i] = o.c;
+    if (o.l > 40) { px[i - 1] = mix(px[i - 1], o.c); px[i + 1] = mix(px[i + 1], o.c); px[i - W] = mix(px[i - W], o.c); px[i + W] = mix(px[i + W], o.c); }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+const scrub = $('scrub'), speedSel = $('speed');
+function seg(id, key, after) {
+  const el = $(id);
+  const sync = () => el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st[key]));
+  el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; st[key] = b.dataset.v; sync(); after && after(); save(); });
+  return sync;
+}
+const syncMode = seg('mode', 'mode', () => { speedSel.hidden = st.mode !== 'auto'; });
+scrub.addEventListener('input', () => { st.t = scrub.value / 1000; if (st.mode === 'auto') { st.mode = 'manual'; syncMode(); speedSel.hidden = true; } save(); });
+speedSel.addEventListener('change', () => { st.speed = +speedSel.value; save(); });
+$('skip').addEventListener('click', () => { st.t = 0.23; scrub.value = 230; st.mode = 'auto'; syncMode(); speedSel.hidden = false; save(); });
+
+// shake: an earthquake that throws everything loose into the air, with aftershocks
+function kick(s) {
+  for (let i = 0; i < N; i++) {
+    const t = type[i];
+    if (t === SNOW || t === WATER || t === LEAF || t === PACKED) {
+      if (R() < (t === PACKED ? .5 : .65) * s) launch(i, (R() - .5) * 3.2 * s, -(1 + R() * 3.8) * s);
+    } else if (t === CANOPY && R() < .2 * s) launch(i, (R() - .5) * 2, -R() * 1.6);
+  }
+  for (let k = 0; k < wx.length; k++) { wx[k] += (R() - .5) * 3 * s; wy[k] += (R() - .5) * 2 * s; }
+}
+function shake() { quake = Math.min(120, quake + 60); kick(1); }
+$('shake').addEventListener('click', shake);
+$('reset').addEventListener('click', () => { st.t = 0; build(); save(); });
+addEventListener('keydown', e => { if (e.target.matches('input,select')) return; if (e.key === 's' || e.key === 'S') shake(); });
+
+// drag: fling what's under the pointer and leave a gust of wind behind it
+let last = null;
+const cellAt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); last = cellAt(e); });
+cv.addEventListener('pointermove', e => {
+  if (!last) return;
+  const p = cellAt(e), dx = p[0] - last[0], dy = p[1] - last[1]; last = p;
+  const sp = Math.hypot(dx, dy);
+  const bx = p[0] / BS, by = p[1] / BS, Rr = 3.5;
+  for (let y = Math.floor(by - Rr); y <= by + Rr; y++) for (let x = Math.floor(bx - Rr); x <= bx + Rr; x++) {
+    if (x < 0 || y < 0 || x >= BW || y >= BH) continue;
+    const d = Math.hypot(x + .5 - bx, y + .5 - by); if (d > Rr) continue;
+    const k = (1 - d / Rr) * 0.6, b = y * BW + x;
+    wx[b] = clamp(wx[b] + dx * k, -7, 7); wy[b] = clamp(wy[b] + dy * k, -7, 7);
+  }
+  if (sp > .4) {
+    const r = 5, vx = clamp(dx * .55, -5, 5), vy = clamp(dy * .55, -5, 5);
+    for (let y = Math.floor(p[1] - r); y <= p[1] + r; y++) for (let x = Math.floor(p[0] - r); x <= p[0] + r; x++) {
+      if (x < 0 || y < 0 || x >= W || y >= H || Math.hypot(x - p[0], y - p[1]) > r) continue;
+      const i = y * W + x, t = type[i];
+      if ((t === SNOW || t === WATER || t === LEAF || t === PACKED) && R() < .75) launch(i, vx + (R() - .5) * 1.2, vy + (R() - .5) * 1.2 - .3);
+      else if (t === CANOPY && R() < .3) launch(i, vx * .6, vy * .6);
+    }
+  }
+});
+const up = () => { last = null; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+
+function save() { window.claude?.hot?.snapshot?.(() => ({ t: st.t, mode: st.mode, speed: st.speed })); }
+
+// ---------- loop ----------
+let prev = 0, acc = 0, lastName = '';
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function loop(now) {
+  const dt = Math.min(0.1, (now - prev) / 1000); prev = now; acc += dt;
+  let n = 0;
+  while (acc >= 1 / 60 && n < 3) {
+    if (st.mode === 'auto') st.t = (st.t + st.speed / (YEAR * 60)) % 1;
+    temp = tempAt(st.t);
+    if (quake > 0) { quake--; if (quake % 7 === 0 && quake > 10) kick(quake / 120 * .5); }
+    step(); acc -= 1 / 60; n++;
+  }
+  if (n === 3) acc = 0;
+  if (st.mode === 'auto' && frame % 6 === 0) scrub.value = Math.round(st.t * 1000);
+  const name = seasonName(st.t); if (name !== lastName) { seasonEl.textContent = name; lastName = name; }
+  if (!reduce) {
+    if (quake > 0) { const a = Math.min(1, quake / 60) * 14; wrap.style.transform = `translate(${(R() - .5) * a}px,${(R() - .5) * a}px) rotate(${(R() - .5) * a * .15}deg)`; }
+    else if (wrap.style.transform) wrap.style.transform = '';
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+function start(d) {
+  for (const k of ['t', 'mode', 'speed']) if (d && k in d) st[k] = d[k];
+  speedSel.value = String(st.speed); scrub.value = Math.round(st.t * 1000);
+  syncMode(); speedSel.hidden = st.mode !== 'auto';
+  build(); save();
+  requestAnimationFrame(t => { prev = t; loop(t); });
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
